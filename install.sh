@@ -1,29 +1,32 @@
 #!/usr/bin/env bash
-# UDO v3.0 "Bassoon" — Idempotent Global Installer
-# Symlinks CLI tools & global skills, merges Claude Code hooks safely (with backup),
-# and installs the 60-second launchd multi-harness transcript sync agent.
+# UDO v3.0 "Bassoon" — Idempotent Global Installer (macOS & Linux)
+# Installs TCC-safe runtime into ~/.local/share/udo-v3/, symlinks ~/.local/bin/,
+# installs global skills, merges Claude Code hooks safely (with backup),
+# and configures 60-second background multi-harness transcript sync (launchd / systemd).
 
 set -euo pipefail
 
 KIT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PYTHON3="$(command -v python3 || echo /opt/homebrew/bin/python3)"
+PYTHON3="$(command -v python3 || command -v python || echo /usr/bin/python3)"
 VERSION="$(cat "$KIT_ROOT/VERSION")"
 CODENAME="$(cat "$KIT_ROOT/CODENAME")"
+OS_NAME="$(uname -s)"
 
-echo "Installing UDO v${VERSION} \"${CODENAME}\" from ${KIT_ROOT}"
+echo "Installing UDO v${VERSION} \"${CODENAME}\" (${OS_NAME}) from ${KIT_ROOT}"
 
 # 1. Copy runtime into ~/.local/share/udo-v3/ (outside ~/Documents/ so macOS launchd TCC never blocks it)
 RUNTIME_ROOT="$HOME/.local/share/udo-v3"
 mkdir -p "$RUNTIME_ROOT/bin" "$RUNTIME_ROOT/templates" "$HOME/.local/bin" "$HOME/AI-Sessions" "$HOME/.cache/udo-v3"
 cp "$KIT_ROOT/VERSION" "$KIT_ROOT/CODENAME" "$RUNTIME_ROOT/"
+printf '%s\n' "$KIT_ROOT" > "$RUNTIME_ROOT/REPO_PATH"
 cp "$KIT_ROOT/bin/udo" "$KIT_ROOT/bin/ai-session-export.py" "$RUNTIME_ROOT/bin/"
 cp "$KIT_ROOT/templates/"* "$RUNTIME_ROOT/templates/"
 chmod +x "$KIT_ROOT/bin/udo" "$KIT_ROOT/bin/ai-session-export.py" "$RUNTIME_ROOT/bin/udo" "$RUNTIME_ROOT/bin/ai-session-export.py"
 ln -sfn "$RUNTIME_ROOT/bin/udo" "$HOME/.local/bin/udo"
 ln -sfn "$RUNTIME_ROOT/bin/ai-session-export.py" "$HOME/.local/bin/ai-session-export.py"
-echo "  [ok] Installed TCC-safe runtime -> ~/.local/share/udo-v3/ & symlinked ~/.local/bin/"
+echo "  [ok] Installed runtime -> ~/.local/share/udo-v3/ & symlinked ~/.local/bin/"
 
-# 2. Copy the 3 compact global skills into ~/.agents/skills/ and ~/.claude/skills/
+# 2. Install global skills into ~/.agents/skills/ and ~/.claude/skills/
 mkdir -p "$HOME/.agents/skills" "$HOME/.claude/skills"
 for skill_dir in "$KIT_ROOT/skills/"*; do
   [ -d "$skill_dir" ] || continue
@@ -56,7 +59,6 @@ hooks = data.setdefault("hooks", {})
 
 def upsert_udo_hook(event: str, cmd: str, match_substr: str, timeout: int = 10, status_msg: str = ""):
     entries = hooks.setdefault(event, [])
-    # Update existing UDO v3 hook command in-place if path changed
     for group in entries:
         for h in group.get("hooks", []):
             if match_substr in h.get("command", ""):
@@ -90,10 +92,11 @@ settings_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 print("  [ok] Synced ~/.claude/settings.json hooks:", ", ".join(changes) if changes else "up to date")
 PYEOF
 
-# 4. Install & load 60-second launchd background multi-harness sync agent
-PLIST_DST="$HOME/Library/LaunchAgents/com.udo.session-sync.plist"
-mkdir -p "$HOME/Library/LaunchAgents"
-"$PYTHON3" - "$KIT_ROOT/launchd/com.udo.session-sync.plist.tmpl" "$PLIST_DST" "$PYTHON3" "$RUNTIME_ROOT" "$HOME" <<'PYEOF'
+# 4. Install 60-second background multi-harness sync (macOS launchd or Linux systemd --user)
+if [ "$OS_NAME" = "Darwin" ]; then
+  PLIST_DST="$HOME/Library/LaunchAgents/com.udo.session-sync.plist"
+  mkdir -p "$HOME/Library/LaunchAgents"
+  "$PYTHON3" - "$KIT_ROOT/launchd/com.udo.session-sync.plist.tmpl" "$PLIST_DST" "$PYTHON3" "$RUNTIME_ROOT" "$HOME" <<'PYEOF'
 import sys
 from pathlib import Path
 
@@ -105,14 +108,55 @@ out = (
 )
 Path(sys.argv[2]).write_text(out, encoding="utf-8")
 PYEOF
+  launchctl bootout "gui/$(id -u)" "$PLIST_DST" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$PLIST_DST"
+  echo "  [ok] Loaded macOS 60-second launchd agent: com.udo.session-sync"
 
-# Unload if already loaded, then load cleanly
-launchctl bootout "gui/$(id -u)" "$PLIST_DST" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST_DST"
-echo "  [ok] Loaded 60-second launchd agent: com.udo.session-sync"
+elif [ "$OS_NAME" = "Linux" ]; then
+  if command -v systemctl >/dev/null 2>&1 && systemctl --user status >/dev/null 2>&1; then
+    UNIT_DIR="$HOME/.config/systemd/user"
+    mkdir -p "$UNIT_DIR"
+    cat > "$UNIT_DIR/udo-session-sync.service" <<EOF
+[Unit]
+Description=UDO v3 Multi-Harness Session Transcript Sync
+
+[Service]
+Type=oneshot
+ExecStart=${PYTHON3} ${RUNTIME_ROOT}/bin/ai-session-export.py --sync --days 7 --quiet
+EOF
+    cat > "$UNIT_DIR/udo-session-sync.timer" <<EOF
+[Unit]
+Description=Run UDO v3 Session Sync every 60 seconds
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+Unit=udo-session-sync.service
+
+[Install]
+WantedBy=timers.target
+EOF
+    systemctl --user daemon-reload
+    systemctl --user enable --now udo-session-sync.timer
+    echo "  [ok] Enabled Linux 60-second systemd user timer: udo-session-sync.timer"
+  else
+    echo "  [note] systemd --user not active (e.g. headless/WSL). To enable 1-min background sync, add to crontab -e:"
+    echo "         * * * * * ${PYTHON3} ${RUNTIME_ROOT}/bin/ai-session-export.py --sync --days 7 --quiet"
+  fi
+fi
+
+# 5. PATH check
+case ":${PATH}:" in
+  *":$HOME/.local/bin:"*) ;;
+  *)
+    echo ""
+    echo "  [note] Add ~/.local/bin to your PATH:"
+    echo "         export PATH=\"\$HOME/.local/bin:\$PATH\""
+    ;;
+esac
 
 echo ""
 echo "Done! Verify with:"
 echo "  udo version"
 echo "  udo check ."
-echo "  launchctl list | grep com.udo.session-sync"
+echo "  udo self-check"

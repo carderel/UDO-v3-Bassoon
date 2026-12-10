@@ -31,7 +31,12 @@ VAULT_ROOT = HOME / "AI-Sessions"
 CACHE_DIR = HOME / ".cache" / "udo-v3"
 STATE_CACHE = CACHE_DIR / "export-state.json"
 SYNC_LOG = CACHE_DIR / "sync.log"
-PROJECTS_ROOT = HOME / "Documents" / "Projects"
+PROJECTS_ROOTS = [
+    HOME / "Documents" / "Projects",
+    HOME / "Projects",
+    HOME / "projects",
+    HOME / "code",
+]
 
 MAX_TOOL_OUTPUT_CHARS = 25000  # Avoid multi-MB binary/base64 dumps while keeping real CLI output verbatim
 
@@ -143,16 +148,14 @@ def project_root_from_cwd(cwd: Optional[str]) -> Tuple[Optional[Path], str]:
     if p.name in ("UDO", "UDO-v2.0", "UDO Project"):
         if not safe_is_dir(p / "project-data"):
             p = p.parent
-    try:
-        rel = p.relative_to(PROJECTS_ROOT)
-        parts = rel.parts
-        if parts:
-            # For nested project suites like Carder-Creative/AI Discovery Site, preserve 2 levels if meaningful
-            if len(parts) >= 2 and parts[0] in ("Carder-Creative", "Ads-Audits", "N8N-Automation-Suite", "Court-Documentation"):
-                return p, f"{safe_slug(parts[0])}__{safe_slug(parts[1])}"
-            return p, safe_slug(parts[0])
-    except Exception:
-        pass
+    for base in PROJECTS_ROOTS:
+        try:
+            rel = p.relative_to(base)
+            parts = rel.parts
+            if parts:
+                return p, safe_slug(parts[0]) if len(parts) == 1 else safe_slug(parts[0]) + (f"__{safe_slug(parts[1])}" if len(parts) >= 2 and safe_is_dir(base / parts[0] / parts[1]) and not safe_is_dir(base / parts[0] / ".git") else "")
+        except Exception:
+            continue
     return (p if safe_is_dir(p) else None), safe_slug(p.name or "home")
 
 
@@ -302,7 +305,8 @@ def parse_antigravity_jsonl(path: Path, include_subagents: bool = False) -> Opti
     except OSError:
         return None
 
-    proj_re = re.compile(r"/Users/[^/\s\"']+/Documents/Projects/([^/\s\"'<>|]+)")
+    # Match macOS (/Users/x/Documents/Projects/proj), Linux (/home/x/.../Projects/proj), or Windows (C:\Users\x\Documents\Projects\proj)
+    proj_re = re.compile(r"(?:/(?:Users|home)/[^/\s\"']+|(?:[A-Za-z]:[/\\]Users[/\\][^/\\\s\"']+))(?:[/\\]Documents)?[/\\][Pp]rojects[/\\]([^/\\\s\"'<>|]+)")
     proj_counts: Dict[str, int] = {}
 
     for line in lines:
@@ -372,9 +376,10 @@ def parse_antigravity_jsonl(path: Path, include_subagents: bool = False) -> Opti
     if proj_counts:
         top_proj, top_n = max(proj_counts.items(), key=lambda x: x[1])
         total_n = sum(proj_counts.values())
-        # Use top project if dominant (>40% of project refs), else tag as _antigravity workspace-wide
+        # Use top project if dominant (>40% of project refs), else tag as _unmapped workspace-wide
         if top_n / max(total_n, 1) >= 0.4:
-            detected_cwd = str(PROJECTS_ROOT / top_proj)
+            base = next((b for b in PROJECTS_ROOTS if safe_is_dir(b)), PROJECTS_ROOTS[0])
+            detected_cwd = str(base / top_proj)
         else:
             detected_cwd = None
 
@@ -641,17 +646,26 @@ def run_sync(days: Optional[int], dry_run: bool = False, quiet: bool = False, in
 
     if not dry_run:
         save_cache(cache)
-        # Opportunistically refresh cached skills.sh update status at most once every 7 days
-        skills_cache = CACHE_DIR / "skills-check.json"
-        try:
-            needs_skills = (not skills_cache.is_file()) or (time.time() - skills_cache.stat().st_mtime > 7 * 86400)
-            if needs_skills:
-                udo_cli = Path(__file__).resolve().parent / "udo"
-                if udo_cli.is_file():
-                    import subprocess
+        udo_cli = Path(__file__).resolve().parent / "udo"
+        if udo_cli.is_file():
+            import subprocess
+            # 1. Refresh remote UDO-v3 self-update status at most once every 24 hours
+            self_cache = CACHE_DIR / "self-update.json"
+            try:
+                needs_self = (not self_cache.is_file()) or (time.time() - self_cache.stat().st_mtime > 24 * 3600)
+                if needs_self:
+                    subprocess.run([sys.executable, str(udo_cli), "self-check", "--quiet"], timeout=20, check=False)
+            except Exception as exc:
+                log_err(f"daily self-check skipped: {exc}")
+
+            # 2. Refresh cached skills.sh update status at most once every 7 days
+            skills_cache = CACHE_DIR / "skills-check.json"
+            try:
+                needs_skills = (not skills_cache.is_file()) or (time.time() - skills_cache.stat().st_mtime > 7 * 86400)
+                if needs_skills:
                     subprocess.run([sys.executable, str(udo_cli), "skills-check", "--quiet"], timeout=45, check=False)
-        except Exception as exc:
-            log_err(f"weekly skills-check skipped: {exc}")
+            except Exception as exc:
+                log_err(f"weekly skills-check skipped: {exc}")
 
     if not quiet:
         print(f"sync complete: {exported_count} exported, {skipped_count} unchanged")

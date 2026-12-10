@@ -48,5 +48,5 @@ Inside `<src>-v3/`:
 ## Step 5 — User-Confirmed Blue-Green Cutover (Optional, Only When Ready)
 **Never perform this step without explicit user confirmation:**
 Once the user has used `<src>-v3/` and is 100% confident:
-1. Move the untouched original `<src>/` to `/Users/flackfizer/Documents/Projects-Archive/<project>-pre-v3-YYYYMMDD/`
+1. Move the untouched original `<src>/` to `../Projects-Archive/<project>-pre-v3-YYYYMMDD/` (or your preferred archive directory)
 2. Rename `<src>-v3/` -> `<src>/` (so any `LaunchAgents`, bookmarks, scripts, and git workflows keep using the original canonical path seamlessly).

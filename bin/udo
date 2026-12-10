@@ -6,6 +6,8 @@ Usage:
   udo check [DIR] [--brief]          Check STATE.md freshness/KPIs, unread User-files/, and checks/
                                      (Also works backward-compatibly on legacy UDO Project/ repos!)
   udo check --hook                   Claude Code SessionStart read-only banner hook
+  udo update                         Pull latest UDO-v3-Bassoon from GitHub and re-run installer
+  udo self-check [--force]           Check GitHub remote for newer UDO-v3 commits (cached 24h)
   udo skills-check [--force]         Check installed skills via skills.sh (cached 7 days)
   udo export [args...]               Run ai-session-export.py (e.g. udo export --sync)
   udo version                        Show installed UDO version and codename
@@ -15,9 +17,12 @@ import argparse
 import datetime
 import json
 import os
+import platform
 import re
+import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -26,8 +31,12 @@ KIT_ROOT = SCRIPT_DIR.parent
 TEMPLATES_DIR = KIT_ROOT / "templates"
 EXPORTER = SCRIPT_DIR / "ai-session-export.py"
 VAULT_ROOT = Path.home() / "AI-Sessions"
-SKILLS_CACHE = Path.home() / ".cache" / "udo-v3" / "skills-check.json"
+CACHE_DIR = Path.home() / ".cache" / "udo-v3"
+SKILLS_CACHE = CACHE_DIR / "skills-check.json"
+SELF_UPDATE_CACHE = CACHE_DIR / "self-update.json"
+REPO_PATH_FILE = KIT_ROOT / "REPO_PATH"
 SKILLS_TTL_SECONDS = 7 * 86400
+SELF_UPDATE_TTL_SECONDS = 24 * 3600
 
 STATE_WARN_KB = 8.0
 STATE_FAIL_KB = 12.0
@@ -123,20 +132,115 @@ def newest_mtime(paths: List[Path]) -> float:
     return best
 
 
-def read_skills_cache() -> Optional[Dict[str, Any]]:
+def resolve_repo_path() -> Optional[Path]:
+    if REPO_PATH_FILE.is_file():
+        p = Path(REPO_PATH_FILE.read_text(encoding="utf-8").strip())
+        if (p / ".git").exists():
+            return p
+    if (KIT_ROOT / ".git").exists():
+        return KIT_ROOT
+    return None
+
+
+def read_json_cache(path: Path) -> Optional[Dict[str, Any]]:
     try:
-        if not SKILLS_CACHE.is_file():
+        if not path.is_file():
             return None
-        return json.loads(SKILLS_CACHE.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return None
 
 
-def cmd_skills_check(force: bool = False, quiet: bool = False) -> int:
-    import time
-
+def cmd_self_check(force: bool = False, quiet: bool = False) -> int:
     now = time.time()
-    cached = read_skills_cache()
+    cached = read_json_cache(SELF_UPDATE_CACHE)
+    if not force and cached and (now - float(cached.get("checked_ts", 0))) < SELF_UPDATE_TTL_SECONDS:
+        if not quiet:
+            if cached.get("update_available"):
+                print(f"UDO v3 update available (remote {cached.get('remote_sha','?')[:7]} != local {cached.get('local_sha','?')[:7]}) — run: udo update")
+            else:
+                print(f"UDO v3 (cached {cached.get('checked_at', '?')}): up to date.")
+        return 0
+
+    repo = resolve_repo_path()
+    if not repo:
+        if not quiet:
+            print("self-check skipped: local UDO-v3 git repo path not recorded (re-run install script).")
+        return 0
+
+    try:
+        local_sha = subprocess.check_output(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        ).strip()
+        ls_out = subprocess.check_output(
+            ["git", "-C", str(repo), "ls-remote", "origin", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+        ).strip()
+        remote_sha = ls_out.split()[0] if ls_out else ""
+    except Exception as exc:
+        if not quiet:
+            print(f"self-check skipped (offline or no origin remote): {exc}")
+        return 0
+
+    if not remote_sha:
+        if not quiet:
+            print("self-check skipped: origin remote has no HEAD yet.")
+        return 0
+
+    update_avail = remote_sha != local_sha
+    payload = {
+        "checked_ts": now,
+        "checked_at": datetime.date.today().isoformat(),
+        "local_sha": local_sha,
+        "remote_sha": remote_sha,
+        "update_available": update_avail,
+    }
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        SELF_UPDATE_CACHE.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+    if not quiet:
+        if update_avail:
+            print(f"UDO v3 update available (remote {remote_sha[:7]} != local {local_sha[:7]}) — run: udo update")
+        else:
+            print(f"UDO v3 is up to date ({local_sha[:7]}).")
+    return 0
+
+
+def cmd_update() -> int:
+    repo = resolve_repo_path()
+    if not repo:
+        print("ERROR: Could not locate your local UDO-v3 git clone. Re-run install.sh / install.ps1 from the repo.", file=sys.stderr)
+        return 1
+
+    print(f"Updating UDO v3 in {repo} ...")
+    rc = subprocess.call(["git", "-C", str(repo), "pull", "--ff-only"])
+    if rc != 0:
+        print("ERROR: git pull --ff-only failed (resolve local changes first).", file=sys.stderr)
+        return rc
+
+    if platform.system() == "Windows":
+        ps1 = repo / "install.ps1"
+        ps = shutil.which("pwsh") or shutil.which("powershell") or "powershell"
+        rc = subprocess.call([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1)])
+    else:
+        rc = subprocess.call(["bash", str(repo / "install.sh")])
+
+    if rc == 0:
+        cmd_self_check(force=True, quiet=True)
+    return rc
+
+
+def cmd_skills_check(force: bool = False, quiet: bool = False) -> int:
+    now = time.time()
+    cached = read_json_cache(SKILLS_CACHE)
     if not force and cached and (now - float(cached.get("checked_ts", 0))) < SKILLS_TTL_SECONDS:
         if not quiet:
             ups = cached.get("updates", [])
@@ -146,9 +250,15 @@ def cmd_skills_check(force: bool = False, quiet: bool = False) -> int:
                 print(f"Skills (cached {cached.get('checked_at', '?')}): all installed skills up to date.")
         return 0
 
+    npx_bin = shutil.which("npx") or shutil.which("npx.cmd")
+    if not npx_bin:
+        if not quiet:
+            print("skills-check skipped: npx not found on PATH.")
+        return 0
+
     try:
         res = subprocess.run(
-            ["npx", "--yes", "skills", "check"],
+            [npx_bin, "--yes", "skills", "check"],
             capture_output=True,
             text=True,
             timeout=45,
@@ -156,7 +266,7 @@ def cmd_skills_check(force: bool = False, quiet: bool = False) -> int:
         raw = (res.stdout or "") + "\n" + (res.stderr or "")
     except Exception as exc:
         if not quiet:
-            print(f"skills-check skipped (offline or npx unavailable): {exc}")
+            print(f"skills-check skipped (offline or npx error): {exc}")
         return 0
 
     # Strip ANSI codes and carriage returns
@@ -361,17 +471,28 @@ def evaluate_project(target: Path) -> Optional[Dict[str, Any]]:
         if missing_ptrs:
             warnings.append(f"Missing root bootstrap pointer(s): {', '.join(missing_ptrs)}")
 
-        # 4. Executable checks/
+        # 4. Executable checks/ (cross-platform: .py everywhere, .sh if bash available, .ps1 on Windows)
         checks_dir = pdata / "checks"
         if checks_dir.is_dir():
+            is_win = platform.system() == "Windows"
+            bash_bin = shutil.which("bash")
+            ps_bin = shutil.which("pwsh") or shutil.which("powershell")
+            allowed_exts = {".py", ".ps1"} if is_win else {".py", ".sh"}
+            if is_win and bash_bin:
+                allowed_exts.add(".sh")
             scripts = sorted(
                 p for p in checks_dir.iterdir()
-                if p.is_file() and not p.name.startswith(".") and p.suffix in (".sh", ".py")
+                if p.is_file() and not p.name.startswith(".") and p.suffix in allowed_exts
             )
             if scripts:
                 passed = 0
                 for sc in scripts:
-                    cmd = ["python3", str(sc)] if sc.suffix == ".py" else ["bash", str(sc)]
+                    if sc.suffix == ".py":
+                        cmd = [sys.executable, str(sc)]
+                    elif sc.suffix == ".ps1":
+                        cmd = [ps_bin or "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(sc)]
+                    else:
+                        cmd = [bash_bin or "bash", str(sc)]
                     try:
                         res = subprocess.run(cmd, cwd=str(target), capture_output=True, text=True, timeout=15)
                         if res.returncode == 0:
@@ -420,8 +541,12 @@ def evaluate_project(target: Path) -> Optional[Dict[str, Any]]:
         if missing_ptrs:
             warnings.append(f"Missing cross-harness root file(s): {', '.join(missing_ptrs)}")
 
-    # 5. Zero-latency cached skills.sh freshness check (<1ms local read)
-    sc = read_skills_cache()
+    # 5. Zero-latency cached remote UDO-v3 & skills.sh freshness checks (<1ms local reads)
+    su = read_json_cache(SELF_UPDATE_CACHE)
+    if su and su.get("update_available"):
+        warnings.append("UDO v3 update available — run: udo update")
+
+    sc = read_json_cache(SKILLS_CACHE)
     if sc and int(sc.get("updates_count", 0)) > 0:
         ups = sc.get("updates") or []
         names = f" ({', '.join(ups[:4])}{'...' if len(ups) > 4 else ''})" if ups else ""
@@ -513,6 +638,12 @@ def main() -> int:
     p_check.add_argument("--brief", action="store_true", help="Compact output")
     p_check.add_argument("--hook", action="store_true", help="Run as Claude Code SessionStart hook")
 
+    sub.add_parser("update", help="Pull latest UDO-v3-Bassoon from GitHub and re-run installer")
+
+    p_su = sub.add_parser("self-check", help="Check GitHub origin for newer UDO-v3 commits (cached 24h)")
+    p_su.add_argument("--force", action="store_true", help="Ignore 24-hour cache and check remote now")
+    p_su.add_argument("--quiet", action="store_true", help="Suppress stdout summary")
+
     p_sk = sub.add_parser("skills-check", help="Check installed skills via skills.sh (cached 7 days)")
     p_sk.add_argument("--force", action="store_true", help="Ignore 7-day cache and query skills.sh now")
     p_sk.add_argument("--quiet", action="store_true", help="Suppress stdout summary")
@@ -531,6 +662,10 @@ def main() -> int:
         return cmd_init(Path(args.dir))
     if args.cmd == "check":
         return cmd_check(Path(args.dir), brief=args.brief, hook=args.hook)
+    if args.cmd == "update":
+        return cmd_update()
+    if args.cmd == "self-check":
+        return cmd_self_check(force=args.force, quiet=args.quiet)
     if args.cmd == "skills-check":
         return cmd_skills_check(force=args.force, quiet=args.quiet)
     if args.cmd == "export":
