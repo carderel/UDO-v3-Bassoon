@@ -382,13 +382,25 @@ def cmd_check(target: Path, brief: bool = False, hook: bool = False) -> int:
         for e in res["errors"]:
             banner_lines.append(f"  ERROR: {e}")
 
+        # Compact visible terminal status (systemMessage) + full model context (additionalContext)
+        status_bits = [res["mode"]]
+        if res["errors"]:
+            status_bits.append(f"{len(res['errors'])} error(s)")
+        if res["warnings"]:
+            status_bits.append(f"{len(res['warnings'])} warn(s)")
+        if not res["errors"] and not res["warnings"]:
+            status_bits.append("all checks clean")
+        detail_preview = " | ".join((res["errors"] + res["warnings"])[:2])
+        vis_msg = " · ".join(status_bits) + (f" — {detail_preview}" if detail_preview else "")
+
         sys.stdout.write(
             json.dumps(
                 {
+                    "systemMessage": vis_msg,
                     "hookSpecificOutput": {
                         "hookEventName": "SessionStart",
                         "additionalContext": "\n".join(banner_lines),
-                    }
+                    },
                 }
             )
         )
