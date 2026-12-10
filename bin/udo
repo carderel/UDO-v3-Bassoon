@@ -374,7 +374,7 @@ def cmd_check(target: Path, brief: bool = False, hook: bool = False) -> int:
             sys.stdout.write(json.dumps({"suppressOutput": True}))
             return 0
 
-        banner_lines = [f"[UDO {res['mode']} — SessionStart Health Check]"]
+        banner_lines = [f"[{res['mode']} — SessionStart Health Check]"]
         for l in res["lines"]:
             banner_lines.append(f"  {l}")
         for w in res["warnings"]:
@@ -400,7 +400,7 @@ def cmd_check(target: Path, brief: bool = False, hook: bool = False) -> int:
             print(f"No UDO v3 (project-data/) or legacy UDO (UDO Project/) found in {target.resolve()}")
         return 0
 
-    print(f"[UDO {res['mode']}] {res['target']}")
+    print(f"[{res['mode']}] {res['target']}")
     for l in res["lines"]:
         print(f"  {l}")
     for w in res["warnings"]:
