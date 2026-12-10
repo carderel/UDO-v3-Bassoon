@@ -4,7 +4,7 @@ Lean, cross-harness project organization and crash-proof session archiving — i
 
 ## What Lives Here (Global — Installed Once via `./install.sh`)
 - **`bin/udo`** — Lightweight stdlib CLI (`udo init`, `udo check [--brief]`, `udo export`, `udo version`).
-- **`bin/ai-session-export.py`** — Crash-proof, secret-redacted JSONL -> Markdown transcript exporter for Claude Code, Antigravity, Codex CLI, and Gemini CLI. Dual-writes to `<project>/project-data/sessions/` (when present) and `~/Documents/AI-Sessions/<project>/`.
+- **`bin/ai-session-export.py`** — Crash-proof, secret-redacted JSONL -> Markdown transcript exporter for Claude Code, Antigravity, Codex CLI, and Gemini CLI. Dual-writes to `<project>/project-data/sessions/` (when present) and `~/AI-Sessions/<project>/`.
 - **`skills/`** — Three compact global skills (`reasoning-contract`, `adversarial-review`, `project-orientation`) symlinked to `~/.agents/skills/` and `~/.claude/skills/`.
 - **`templates/`** — Clean per-project scaffolding (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `project-data/STATE.md`, `project-data/LESSONS.md`, `User-files/`).
 - **`launchd/`** — 60-second background multi-harness transcript sync agent (`com.udo.session-sync`).
@@ -36,5 +36,5 @@ udo check .
 
 # Export/sync recent AI sessions into portable redacted Markdown
 udo export --sync              # last 7 days (default)
-udo export --sync --all        # full historical backfill to ~/Documents/AI-Sessions/
+udo export --sync --all        # full historical backfill to ~/AI-Sessions/
 ```

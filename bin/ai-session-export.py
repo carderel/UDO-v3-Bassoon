@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 HOME = Path.home()
-VAULT_ROOT = HOME / "Documents" / "AI-Sessions"
+VAULT_ROOT = HOME / "AI-Sessions"
 CACHE_DIR = HOME / ".cache" / "udo-v3"
 STATE_CACHE = CACHE_DIR / "export-state.json"
 SYNC_LOG = CACHE_DIR / "sync.log"
@@ -127,17 +127,24 @@ def parse_iso_dt(raw: Any) -> Optional[datetime.datetime]:
         return None
 
 
+def safe_is_dir(p: Path) -> bool:
+    try:
+        return p.is_dir()
+    except OSError:
+        return False
+
+
 def project_root_from_cwd(cwd: Optional[str]) -> Tuple[Optional[Path], str]:
     """Resolve the project directory and clean vault folder name from a cwd path."""
     if not cwd:
         return None, "_unmapped"
     p = Path(cwd)
     # If cwd is inside a subfolder like <proj>/UDO or <proj>/UDO-v2.0, check parent
-    if p.name in ("UDO", "UDO-v2.0", "UDO Project") and p.parent.is_dir():
-        if not (p / "project-data").is_dir():
+    if p.name in ("UDO", "UDO-v2.0", "UDO Project"):
+        if not safe_is_dir(p / "project-data"):
             p = p.parent
     try:
-        rel = p.resolve().relative_to(PROJECTS_ROOT.resolve())
+        rel = p.relative_to(PROJECTS_ROOT)
         parts = rel.parts
         if parts:
             # For nested project suites like Carder-Creative/AI Discovery Site, preserve 2 levels if meaningful
@@ -146,7 +153,7 @@ def project_root_from_cwd(cwd: Optional[str]) -> Tuple[Optional[Path], str]:
             return p, safe_slug(parts[0])
     except Exception:
         pass
-    return p if p.is_dir() else None, safe_slug(p.name or "home")
+    return (p if safe_is_dir(p) else None), safe_slug(p.name or "home")
 
 
 def format_tool_block(name: str, args_text: str = "", output_text: str = "") -> str:
@@ -317,7 +324,7 @@ def parse_antigravity_jsonl(path: Path, include_subagents: bool = False) -> Opti
 
         for m in proj_re.finditer(content[:4000]):
             cand_name = m.group(1)
-            if (PROJECTS_ROOT / cand_name).is_dir():
+            if cand_name and not cand_name.startswith("."):
                 proj_counts[cand_name] = proj_counts.get(cand_name, 0) + 1
 
         if rtype == "USER_INPUT":
@@ -512,11 +519,15 @@ def export_session(session: Dict[str, Any], dry_run: bool = False, custom_out: O
     written.append(vault_file)
 
     # Destination 2: Write into project-data/sessions/ ONLY if project-data/ exists
-    if proj_dir and (proj_dir / "project-data").is_dir():
-        proj_file = proj_dir / "project-data" / "sessions" / filename
-        if not dry_run:
-            atomic_write(proj_file, md)
-        written.append(proj_file)
+    try:
+        if proj_dir and (proj_dir / "project-data").is_dir():
+            proj_file = proj_dir / "project-data" / "sessions" / filename
+            if not dry_run:
+                atomic_write(proj_file, md)
+            written.append(proj_file)
+    except OSError:
+        # Under macOS launchd TCC, ~/Documents/ may be restricted; vault write already succeeded.
+        pass
 
     return written
 

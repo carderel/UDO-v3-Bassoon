@@ -24,7 +24,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 KIT_ROOT = SCRIPT_DIR.parent
 TEMPLATES_DIR = KIT_ROOT / "templates"
 EXPORTER = SCRIPT_DIR / "ai-session-export.py"
-VAULT_ROOT = Path.home() / "Documents" / "AI-Sessions"
+VAULT_ROOT = Path.home() / "AI-Sessions"
 
 STATE_WARN_KB = 8.0
 STATE_FAIL_KB = 12.0
