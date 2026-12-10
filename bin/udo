@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+"""UDO v3.0 "Bassoon" CLI — lightweight project init, deterministic health check, and export.
+
+Usage:
+  udo init [DIR]                     Scaffold UDO v3 (project-data/, User-files/, root pointers)
+  udo check [DIR] [--brief]          Check STATE.md freshness/KPIs, unread User-files/, and checks/
+                                     (Also works backward-compatibly on legacy UDO Project/ repos!)
+  udo check --hook                   Claude Code SessionStart read-only banner hook
+  udo export [args...]               Run ai-session-export.py (e.g. udo export --sync)
+  udo version                        Show installed UDO version and codename
+"""
+
+import argparse
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+KIT_ROOT = SCRIPT_DIR.parent
+TEMPLATES_DIR = KIT_ROOT / "templates"
+EXPORTER = SCRIPT_DIR / "ai-session-export.py"
+VAULT_ROOT = Path.home() / "Documents" / "AI-Sessions"
+
+STATE_WARN_KB = 8.0
+STATE_FAIL_KB = 12.0
+LEGACY_STATE_WARN_KB = 25.0
+
+
+def read_version() -> Tuple[str, str]:
+    v = (KIT_ROOT / "VERSION").read_text(encoding="utf-8").strip() if (KIT_ROOT / "VERSION").is_file() else "3.0.0"
+    c = (KIT_ROOT / "CODENAME").read_text(encoding="utf-8").strip() if (KIT_ROOT / "CODENAME").is_file() else "Bassoon"
+    return v, c
+
+
+# ---------------------------------------------------------------------------
+# Minimal Stdlib YAML Frontmatter Parser (supports STATE.md schema)
+# ---------------------------------------------------------------------------
+
+def parse_frontmatter(text: str) -> Dict[str, Any]:
+    """Parse simple YAML frontmatter (scalars + 1-level nested kpis dicts)."""
+    m = re.match(r"^---\s*\n([\s\S]*?)\n---\s*(?:\n|$)", text)
+    if not m:
+        return {}
+    block = m.group(1)
+    data: Dict[str, Any] = {}
+    current_map: Optional[str] = None
+
+    for raw in block.splitlines():
+        line = raw.rstrip()
+        if not line.strip() or line.strip().startswith("#"):
+            continue
+
+        # Nested indented key (under kpis:)
+        if current_map and (line.startswith("  ") or line.startswith("\t")):
+            sub = line.strip()
+            if ":" in sub:
+                k, val = sub.split(":", 1)
+                k = k.strip()
+                val = val.strip()
+                if val.startswith("{") and val.endswith("}"):
+                    # Parse inline YAML flow map: { date: "2026-12-01", max_age_days: 14 }
+                    inner: Dict[str, Any] = {}
+                    for part in val[1:-1].split(","):
+                        if ":" in part:
+                            ik, iv = part.split(":", 1)
+                            iv_s = iv.strip().strip('"').strip("'")
+                            inner[ik.strip()] = int(iv_s) if iv_s.isdigit() else iv_s
+                    data.setdefault(current_map, {})[k] = inner
+                else:
+                    data.setdefault(current_map, {})[k] = val.strip('"').strip("'")
+            continue
+
+        current_map = None
+        if ":" in line:
+            k, val = line.split(":", 1)
+            k = k.strip()
+            val = val.strip()
+            if val == "" or val == "{}":
+                data[k] = {}
+                current_map = k if val == "" else None
+            else:
+                data[k] = val.strip('"').strip("'")
+    return data
+
+
+def check_json_dup_keys(path: Path) -> Tuple[Optional[Any], List[str], Optional[str]]:
+    dups: List[str] = []
+
+    def hook(pairs):
+        seen = set()
+        d = {}
+        for k, v in pairs:
+            if k in seen:
+                dups.append(k)
+            seen.add(k)
+            d[k] = v
+        return d
+
+    try:
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace"), object_pairs_hook=hook)
+        return data, dups, None
+    except Exception as exc:
+        return None, [], str(exc)
+
+
+def newest_mtime(paths: List[Path]) -> float:
+    best = 0.0
+    for p in paths:
+        try:
+            mt = p.stat().st_mtime
+            if mt > best:
+                best = mt
+        except OSError:
+            pass
+    return best
+
+
+def list_user_files(folder: Path) -> List[Path]:
+    if not folder.is_dir():
+        return []
+    out = []
+    for p in folder.rglob("*"):
+        if p.is_file() and p.name not in (".gitkeep", ".DS_Store", "README.md"):
+            out.append(p)
+    return sorted(out, key=lambda x: x.stat().st_mtime, reverse=True)
+
+
+# ---------------------------------------------------------------------------
+# udo init
+# ---------------------------------------------------------------------------
+
+def cmd_init(target: Path) -> int:
+    target = target.resolve()
+    if not target.is_dir():
+        print(f"ERROR: target directory does not exist: {target}", file=sys.stderr)
+        return 1
+
+    project_name = target.name
+    today = datetime.date.today().isoformat()
+
+    def render(tmpl_name: str) -> str:
+        raw = (TEMPLATES_DIR / tmpl_name).read_text(encoding="utf-8")
+        return raw.replace("{{PROJECT_NAME}}", project_name).replace("{{TODAY}}", today)
+
+    created: List[str] = []
+    preserved: List[str] = []
+
+    # 1. Root pointers (ADD only if absent — never overwrite user files)
+    for fname in ("AGENTS.md", "CLAUDE.md", "GEMINI.md"):
+        dst = target / fname
+        if dst.exists():
+            preserved.append(fname)
+        else:
+            dst.write_text(render(fname), encoding="utf-8")
+            created.append(fname)
+
+    # 2. project-data/ and User-files/
+    pdata = target / "project-data"
+    for d in (pdata / "sessions", pdata / "checks", target / "User-files"):
+        d.mkdir(parents=True, exist_ok=True)
+        gk = d / ".gitkeep"
+        if not gk.exists():
+            gk.write_text("", encoding="utf-8")
+
+    for fname in ("STATE.md", "LESSONS.md"):
+        dst = pdata / fname
+        if dst.exists():
+            preserved.append(f"project-data/{fname}")
+        else:
+            dst.write_text(render(fname), encoding="utf-8")
+            created.append(f"project-data/{fname}")
+
+    # 3. Cleanly .gitignore auto-exported sessions (idempotent)
+    gi = target / ".gitignore"
+    marker = "# --- UDO v3 runtime ---"
+    block = (
+        f"\n{marker}\n"
+        "project-data/sessions/*.md\n"
+        "# --- end UDO v3 runtime ---\n"
+    )
+    existing_gi = gi.read_text(encoding="utf-8", errors="replace") if gi.is_file() else ""
+    if "project-data/sessions/*.md" not in existing_gi:
+        with open(gi, "a", encoding="utf-8") as fp:
+            fp.write(block)
+        created.append(".gitignore (added project-data/sessions/*.md)")
+
+    v, c = read_version()
+    print(f'UDO v{v} "{c}" initialized in {target}')
+    if created:
+        print("  Created:  ", ", ".join(created))
+    if preserved:
+        print("  Preserved:", ", ".join(preserved))
+    print("  Untouched: README.md, LICENSE, .git/, and existing project files.")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# udo check (Supports BOTH UDO v3 project-data/ AND Legacy UDO Project/)
+# ---------------------------------------------------------------------------
+
+def evaluate_project(target: Path) -> Optional[Dict[str, Any]]:
+    target = target.resolve()
+    is_v3 = (target / "project-data").is_dir()
+    is_legacy = (target / "UDO Project").is_dir()
+    if not is_v3 and not is_legacy:
+        return None
+
+    today = datetime.date.today()
+    lines: List[str] = []
+    warnings: List[str] = []
+    errors: List[str] = []
+
+    if is_v3:
+        mode = "UDO v3"
+        pdata = target / "project-data"
+        state_file = pdata / "STATE.md"
+        sess_dir = pdata / "sessions"
+        sess_files = list(sess_dir.glob("*.md")) if sess_dir.is_dir() else []
+
+        # Also check mirrored vault sessions if local sessions/ is empty
+        vault_slug = re.sub(r"[^A-Za-z0-9._-]+", "-", target.name.strip()).strip("-")
+        vault_dir = VAULT_ROOT / vault_slug
+        if vault_dir.is_dir():
+            sess_files.extend(vault_dir.glob("*.md"))
+        last_sess_mt = newest_mtime(sess_files)
+
+        # 1. STATE.md size, frontmatter, staleness, KPIs
+        if not state_file.is_file():
+            errors.append("STATE.md missing in project-data/")
+        else:
+            sz_kb = state_file.stat().st_size / 1024.0
+            state_mt = state_file.stat().st_mtime
+            fm = parse_frontmatter(state_file.read_text(encoding="utf-8", errors="replace"))
+            goal = fm.get("goal", "(unset)")
+            phase = fm.get("phase", "?")
+            updated = fm.get("updated", "?")
+
+            if sz_kb > STATE_FAIL_KB:
+                errors.append(f"STATE.md bloated ({sz_kb:.1f} KB > {STATE_FAIL_KB:.0f} KB cap — trim completed items)")
+            elif sz_kb > STATE_WARN_KB:
+                warnings.append(f"STATE.md nearing cap ({sz_kb:.1f} KB / {STATE_FAIL_KB:.0f} KB)")
+
+            # Check if newer sessions exist after STATE.md was last modified (+60s grace)
+            stale_sessions = [f for f in sess_files if f.stat().st_mtime > state_mt + 60]
+            if stale_sessions:
+                warnings.append(f"STATE.md may be stale ({len(stale_sessions)} session file(s) newer than {updated})")
+                lines.append(f"STATE.md: STALE ({sz_kb:.1f} KB, updated {updated}, {len(stale_sessions)} newer session(s)) | Phase: {phase}")
+            else:
+                lines.append(f"STATE.md: ok ({sz_kb:.1f} KB, updated {updated}) | Goal: {str(goal)[:70]}")
+
+            # KPIs
+            kpis = fm.get("kpis")
+            if isinstance(kpis, dict) and kpis:
+                kpi_parts = []
+                for kname, kmeta in kpis.items():
+                    if not isinstance(kmeta, dict):
+                        continue
+                    dstr = str(kmeta.get("date", ""))
+                    max_days = int(kmeta.get("max_age_days", 30))
+                    try:
+                        age = (today - datetime.date.fromisoformat(dstr)).days
+                        if age > max_days:
+                            warnings.append(f"KPI overdue: {kname} ({age}d > {max_days}d limit)")
+                            kpi_parts.append(f"{kname}: OVERDUE ({age}d/{max_days}d)")
+                        else:
+                            kpi_parts.append(f"{kname}: ok ({age}d/{max_days}d)")
+                    except ValueError:
+                        warnings.append(f"KPI invalid date for {kname}: {dstr}")
+                if kpi_parts:
+                    lines.append("KPIs: " + " · ".join(kpi_parts))
+
+        # 2. User-files/ unread check
+        uf_dir = target / "User-files"
+        uf_files = list_user_files(uf_dir)
+        if uf_files:
+            unread = [f for f in uf_files if last_sess_mt == 0.0 or f.stat().st_mtime > last_sess_mt + 60]
+            if unread:
+                sample = ", ".join(f.name for f in unread[:4])
+                more = f" (+{len(unread)-4} more)" if len(unread) > 4 else ""
+                warnings.append(f"User-files/: {len(unread)} UNREAD file(s) newer than last session: {sample}{more}")
+                lines.append(f"User-files/: UNREAD ({len(unread)} new: {sample}{more})")
+            else:
+                lines.append(f"User-files/: ok ({len(uf_files)} file(s), all older than latest session)")
+
+        # 3. Root pointers check
+        missing_ptrs = [f for f in ("AGENTS.md", "CLAUDE.md", "GEMINI.md") if not (target / f).is_file()]
+        if missing_ptrs:
+            warnings.append(f"Missing root bootstrap pointer(s): {', '.join(missing_ptrs)}")
+
+        # 4. Executable checks/
+        checks_dir = pdata / "checks"
+        if checks_dir.is_dir():
+            scripts = sorted(
+                p for p in checks_dir.iterdir()
+                if p.is_file() and not p.name.startswith(".") and p.suffix in (".sh", ".py")
+            )
+            if scripts:
+                passed = 0
+                for sc in scripts:
+                    cmd = ["python3", str(sc)] if sc.suffix == ".py" else ["bash", str(sc)]
+                    try:
+                        res = subprocess.run(cmd, cwd=str(target), capture_output=True, text=True, timeout=15)
+                        if res.returncode == 0:
+                            passed += 1
+                        else:
+                            detail = (res.stdout + res.stderr).strip().splitlines()
+                            tail = detail[-1][:120] if detail else f"exit {res.returncode}"
+                            errors.append(f"check failed ({sc.name}): {tail}")
+                    except Exception as exc:
+                        errors.append(f"check error ({sc.name}): {exc}")
+                lines.append(f"checks/: {passed}/{len(scripts)} passed")
+
+    else:
+        # Strangler-Fig compatibility mode for legacy UDO v2.x repos
+        mode = "Legacy UDO v2.x"
+        uproj = target / "UDO Project"
+        sp = uproj / "PROJECT_STATE.json"
+        hist_files = list((uproj / ".project-catalog" / "history").glob("*.md")) if (uproj / ".project-catalog" / "history").is_dir() else []
+        sess_files = list((uproj / ".project-catalog" / "sessions").glob("*.md")) if (uproj / ".project-catalog" / "sessions").is_dir() else []
+        last_sess_mt = newest_mtime(hist_files + sess_files)
+
+        if sp.is_file():
+            sz_kb = sp.stat().st_size / 1024.0
+            _, dups, err = check_json_dup_keys(sp)
+            if err:
+                errors.append(f"PROJECT_STATE.json INVALID JSON: {err}")
+            if dups:
+                errors.append(f"PROJECT_STATE.json duplicate keys: {dups}")
+            if sz_kb > LEGACY_STATE_WARN_KB:
+                warnings.append(f"PROJECT_STATE.json bloated ({sz_kb:.1f} KB > {LEGACY_STATE_WARN_KB:.0f} KB)")
+            lines.append(f"PROJECT_STATE.json: {sz_kb:.1f} KB (dups={len(dups)}, valid={err is None})")
+
+        upf_dir = target / "User Provided Files"
+        upf_files = list_user_files(upf_dir)
+        if upf_files:
+            unread = [f for f in upf_files if last_sess_mt == 0.0 or f.stat().st_mtime > last_sess_mt + 60]
+            if unread:
+                sample = ", ".join(f.name for f in unread[:4])
+                more = f" (+{len(unread)-4} more)" if len(unread) > 4 else ""
+                warnings.append(f"User Provided Files/: {len(unread)} UNREAD file(s) newer than last session: {sample}{more}")
+                lines.append(f"User Provided Files/: UNREAD ({len(unread)} new: {sample}{more})")
+            else:
+                lines.append(f"User Provided Files/: ok ({len(upf_files)} file(s))")
+
+        missing_ptrs = [f for f in ("AGENTS.md", "GEMINI.md") if not (target / f).is_file()]
+        if missing_ptrs:
+            warnings.append(f"Missing cross-harness root file(s): {', '.join(missing_ptrs)}")
+
+    return {
+        "mode": mode,
+        "target": str(target),
+        "lines": lines,
+        "warnings": warnings,
+        "errors": errors,
+    }
+
+
+def cmd_check(target: Path, brief: bool = False, hook: bool = False) -> int:
+    if hook:
+        try:
+            raw = sys.stdin.read()
+            payload = json.loads(raw) if raw.strip() else {}
+            cwd = payload.get("cwd") or os.getcwd()
+            res = evaluate_project(Path(cwd))
+        except Exception:
+            res = None
+
+        if not res:
+            sys.stdout.write(json.dumps({"suppressOutput": True}))
+            return 0
+
+        banner_lines = [f"[UDO {res['mode']} — SessionStart Health Check]"]
+        for l in res["lines"]:
+            banner_lines.append(f"  {l}")
+        for w in res["warnings"]:
+            banner_lines.append(f"  WARN: {w}")
+        for e in res["errors"]:
+            banner_lines.append(f"  ERROR: {e}")
+
+        sys.stdout.write(
+            json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "SessionStart",
+                        "additionalContext": "\n".join(banner_lines),
+                    }
+                }
+            )
+        )
+        return 0
+
+    res = evaluate_project(target)
+    if not res:
+        if not brief:
+            print(f"No UDO v3 (project-data/) or legacy UDO (UDO Project/) found in {target.resolve()}")
+        return 0
+
+    print(f"[UDO {res['mode']}] {res['target']}")
+    for l in res["lines"]:
+        print(f"  {l}")
+    for w in res["warnings"]:
+        print(f"  WARN  {w}")
+    for e in res["errors"]:
+        print(f"  ERROR {e}")
+
+    if not brief:
+        print(f"Summary: {len(res['errors'])} error(s), {len(res['warnings'])} warning(s)")
+    return 1 if res["errors"] else 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="udo", description='UDO v3 "Bassoon" CLI')
+    sub = parser.add_subparsers(dest="cmd")
+
+    p_init = sub.add_parser("init", help="Scaffold UDO v3 in target directory")
+    p_init.add_argument("dir", nargs="?", default=".", help="Target project directory (default: .)")
+
+    p_check = sub.add_parser("check", help="Run deterministic health & freshness check")
+    p_check.add_argument("dir", nargs="?", default=".", help="Target project directory (default: .)")
+    p_check.add_argument("--brief", action="store_true", help="Compact output")
+    p_check.add_argument("--hook", action="store_true", help="Run as Claude Code SessionStart hook")
+
+    p_exp = sub.add_parser("export", help="Run ai-session-export.py")
+    p_exp.add_argument("extra", nargs=argparse.REMAINDER, help="Arguments passed to ai-session-export.py")
+
+    sub.add_parser("version", help="Print UDO version and codename")
+
+    args = parser.parse_args()
+    if args.cmd == "version":
+        v, c = read_version()
+        print(f'UDO v{v} "{c}"')
+        return 0
+    if args.cmd == "init":
+        return cmd_init(Path(args.dir))
+    if args.cmd == "check":
+        return cmd_check(Path(args.dir), brief=args.brief, hook=args.hook)
+    if args.cmd == "export":
+        extra = args.extra if args.extra else ["--sync"]
+        return subprocess.call([sys.executable, str(EXPORTER), *extra])
+
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
