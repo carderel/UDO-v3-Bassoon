@@ -6,6 +6,7 @@ Usage:
   udo check [DIR] [--brief]          Check STATE.md freshness/KPIs, unread User-files/, and checks/
                                      (Also works backward-compatibly on legacy UDO Project/ repos!)
   udo check --hook                   Claude Code SessionStart read-only banner hook
+  udo skills-check [--force]         Check installed skills via skills.sh (cached 7 days)
   udo export [args...]               Run ai-session-export.py (e.g. udo export --sync)
   udo version                        Show installed UDO version and codename
 """
@@ -25,6 +26,8 @@ KIT_ROOT = SCRIPT_DIR.parent
 TEMPLATES_DIR = KIT_ROOT / "templates"
 EXPORTER = SCRIPT_DIR / "ai-session-export.py"
 VAULT_ROOT = Path.home() / "AI-Sessions"
+SKILLS_CACHE = Path.home() / ".cache" / "udo-v3" / "skills-check.json"
+SKILLS_TTL_SECONDS = 7 * 86400
 
 STATE_WARN_KB = 8.0
 STATE_FAIL_KB = 12.0
@@ -118,6 +121,72 @@ def newest_mtime(paths: List[Path]) -> float:
         except OSError:
             pass
     return best
+
+
+def read_skills_cache() -> Optional[Dict[str, Any]]:
+    try:
+        if not SKILLS_CACHE.is_file():
+            return None
+        return json.loads(SKILLS_CACHE.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def cmd_skills_check(force: bool = False, quiet: bool = False) -> int:
+    import time
+
+    now = time.time()
+    cached = read_skills_cache()
+    if not force and cached and (now - float(cached.get("checked_ts", 0))) < SKILLS_TTL_SECONDS:
+        if not quiet:
+            ups = cached.get("updates", [])
+            if ups:
+                print(f"Skills (cached {cached.get('checked_at', '?')}): {len(ups)} update(s) available ({', '.join(ups)}) — review then run: npx skills update")
+            else:
+                print(f"Skills (cached {cached.get('checked_at', '?')}): all installed skills up to date.")
+        return 0
+
+    try:
+        res = subprocess.run(
+            ["npx", "--yes", "skills", "check"],
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        raw = (res.stdout or "") + "\n" + (res.stderr or "")
+    except Exception as exc:
+        if not quiet:
+            print(f"skills-check skipped (offline or npx unavailable): {exc}")
+        return 0
+
+    # Strip ANSI codes and carriage returns
+    clean = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", raw).replace("\r", "\n")
+    updates = re.findall(r"(?m)^\s*↑\s+([^\s]+)\s+has an update", clean)
+    if not updates:
+        m = re.search(r"(\d+)\s+skill\(s\)\s+can be updated", clean)
+        updates_count = int(m.group(1)) if m else 0
+    else:
+        updates_count = len(updates)
+
+    payload = {
+        "checked_ts": now,
+        "checked_at": datetime.date.today().isoformat(),
+        "updates": updates,
+        "updates_count": updates_count,
+    }
+    try:
+        SKILLS_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        SKILLS_CACHE.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+    if not quiet:
+        if updates_count > 0:
+            names = f" ({', '.join(updates)})" if updates else ""
+            print(f"Skills: {updates_count} update(s) available{names} — review then run: npx skills update")
+        else:
+            print("Skills: all installed skills up to date.")
+    return 0
 
 
 def list_user_files(folder: Path) -> List[Path]:
@@ -351,6 +420,13 @@ def evaluate_project(target: Path) -> Optional[Dict[str, Any]]:
         if missing_ptrs:
             warnings.append(f"Missing cross-harness root file(s): {', '.join(missing_ptrs)}")
 
+    # 5. Zero-latency cached skills.sh freshness check (<1ms local read)
+    sc = read_skills_cache()
+    if sc and int(sc.get("updates_count", 0)) > 0:
+        ups = sc.get("updates") or []
+        names = f" ({', '.join(ups[:4])}{'...' if len(ups) > 4 else ''})" if ups else ""
+        warnings.append(f"Skills: {sc['updates_count']} update(s) available{names} — run: npx skills update")
+
     return {
         "mode": mode,
         "target": str(target),
@@ -437,6 +513,10 @@ def main() -> int:
     p_check.add_argument("--brief", action="store_true", help="Compact output")
     p_check.add_argument("--hook", action="store_true", help="Run as Claude Code SessionStart hook")
 
+    p_sk = sub.add_parser("skills-check", help="Check installed skills via skills.sh (cached 7 days)")
+    p_sk.add_argument("--force", action="store_true", help="Ignore 7-day cache and query skills.sh now")
+    p_sk.add_argument("--quiet", action="store_true", help="Suppress stdout summary")
+
     p_exp = sub.add_parser("export", help="Run ai-session-export.py")
     p_exp.add_argument("extra", nargs=argparse.REMAINDER, help="Arguments passed to ai-session-export.py")
 
@@ -451,6 +531,8 @@ def main() -> int:
         return cmd_init(Path(args.dir))
     if args.cmd == "check":
         return cmd_check(Path(args.dir), brief=args.brief, hook=args.hook)
+    if args.cmd == "skills-check":
+        return cmd_skills_check(force=args.force, quiet=args.quiet)
     if args.cmd == "export":
         extra = args.extra if args.extra else ["--sync"]
         return subprocess.call([sys.executable, str(EXPORTER), *extra])

@@ -22,4 +22,5 @@ This file is the single canonical boot and rules document for both humans and AI
 - Verify facts live before asserting them; label assumptions and unknowns explicitly.
 - Never commit secrets, `.env` files, or credentials.
 - Promote recurring bugs or domain rules from prose into executable scripts under `project-data/checks/`.
+- Before creating a new custom agent or skill from scratch, check `npx skills find <topic>` (`https://skills.sh/`), `anthropics/skills`, `VoltAgent`, or `clawskills.sh` first. Always skim `SKILL.md` and bundled scripts for safety, and ask the user before installing or running `npx skills update`.
 - Before ending substantive work, update `project-data/STATE.md` (and `project-data/LESSONS.md` if a durable lesson or decision emerged).

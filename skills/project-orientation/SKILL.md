@@ -13,8 +13,12 @@ description: Fast, grounded session startup and handoff workflow for projects us
 3. **Surface reality alerts immediately** (before starting new work):
    - Any **unread files** in `User-files/` (or `User Provided Files/`) newer than the latest session.
    - Any **overdue KPIs** in `STATE.md` frontmatter.
-   - Any **stale `STATE.md`** (older than recent session transcripts) or **failing `checks/`**.
+   - Any **stale `STATE.md`** (older than recent session transcripts), **failing `checks/`**, or **available skill updates** (from cached `udo skills-check`).
 4. Give a concise 4–6 line orientation summary (Goal, Phase, Alerts, Next Action) and confirm priority.
+
+## Before Creating a New Agent or Skill
+- Search existing vetted skills first: `npx skills find <topic>` (`https://skills.sh/`), then `anthropics/skills`, `VoltAgent`, or `clawskills.sh`.
+- Always skim `SKILL.md` and any bundled scripts before installing or applying `npx skills update` — ask the user before installing/updating.
 
 ## Before Ending Substantive Work
 - Update `project-data/STATE.md` (update `updated:` date, refresh any verified KPI dates, delete completed todos so the file stays `<8 KB` — `git log` is the archive).

@@ -641,6 +641,17 @@ def run_sync(days: Optional[int], dry_run: bool = False, quiet: bool = False, in
 
     if not dry_run:
         save_cache(cache)
+        # Opportunistically refresh cached skills.sh update status at most once every 7 days
+        skills_cache = CACHE_DIR / "skills-check.json"
+        try:
+            needs_skills = (not skills_cache.is_file()) or (time.time() - skills_cache.stat().st_mtime > 7 * 86400)
+            if needs_skills:
+                udo_cli = Path(__file__).resolve().parent / "udo"
+                if udo_cli.is_file():
+                    import subprocess
+                    subprocess.run([sys.executable, str(udo_cli), "skills-check", "--quiet"], timeout=45, check=False)
+        except Exception as exc:
+            log_err(f"weekly skills-check skipped: {exc}")
 
     if not quiet:
         print(f"sync complete: {exported_count} exported, {skipped_count} unchanged")

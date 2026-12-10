@@ -34,6 +34,9 @@ udo init .
 # Run fast health check (works on both UDO v3 project-data/ and legacy UDO Project/ repos)
 udo check .
 
+# Check installed skills for updates via skills.sh (auto-cached weekly in background)
+udo skills-check --force
+
 # Export/sync recent AI sessions into portable redacted Markdown
 udo export --sync              # last 7 days (default)
 udo export --sync --all        # full historical backfill to ~/AI-Sessions/
