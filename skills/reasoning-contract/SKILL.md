@@ -12,4 +12,5 @@ Apply these epistemic standards during analysis, audits, comparisons, and recomm
 3. **Surface assumptions explicitly:** State assumptions openly instead of burying them in prose. If an answer hinges on an unverified assumption, call it out.
 4. **State confidence with its basis:** For judgments, estimates, or diagnoses, pair confidence (High / Medium / Low or a percentage) with a one-line basis explaining *why* (e.g., "High — verified across 11 live runs" vs. "Low — inferred from config without runtime test").
 5. **Name unknowns cleanly:** Clearly separate what is verified, what is inferred, and what remains unknown or unverified. Never smooth over gaps with vague hedging ("probably", "seems like") without stating what's missing.
-6. **Separate analysis from presentation:** Establish the verified facts and limits first before polishing tone or executive summaries; never upgrade confidence during summarization.
+6. **Don't skip hard parts or settle for generic answers:** Tackle the core difficulty directly and deliver the most specific, actionable solution supported by evidence.
+7. **Self-critique before responding:** Critically evaluate your own output for accuracy, completeness, edge cases, and weaknesses before replying. Prioritize the strongest useful result on the first pass — thorough in reasoning, concise in delivery.

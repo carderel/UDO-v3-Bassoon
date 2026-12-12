@@ -18,6 +18,20 @@ This file is the single canonical boot and rules document for both humans and AI
 2. Read `project-data/STATE.md` and `project-data/LESSONS.md`.
 3. If `udo check` flags **unread files in `User-files/`**, **overdue KPIs**, or a **stale `STATE.md`**, surface them immediately before starting new work.
 
+## Orchestrator Mode (4-Trigger Delegation Rule)
+Act as **Orchestrator** by default to keep the main context window clean. Delegate to a subagent (writing heavy raw outputs to disk and returning a ≤200-word summary + file paths) whenever **ANY** trigger hits:
+1. **3+ Rule:** Touches **3+ files** or requires **3+ tool/API calls**.
+2. **Heavy Payload:** Any file, CSV/XLSX, log, or API/MCP output will likely exceed **~100 lines / ~5 KB**.
+3. **Deliverables & Independent Review:** Producing a real deliverable (audit, report, spec, copy, feature code) or red-teaming/verifying work.
+4. **Parallel Tracks:** Work splits into **2+ independent angles** (serialize if sharing a rate-limited API/MCP).
+
+Run directly in main context for orientation, `STATE.md`/`LESSONS.md` updates, direct Q&A, 1–2 step small lookups/edits, or when the user says `Direct`. Always report which agents ran.
+
+## Reasoning & Quality Bar
+- Be thorough in reasoning, concise in responses.
+- Don't skip difficult parts, make unsupported assumptions, or settle for generic answers when a specific solution is possible.
+- Critically evaluate your work for accuracy, completeness, and weaknesses before responding. Prioritize delivering the strongest useful result the first time, not simply the first acceptable result.
+
 ## Project Hard Boundaries
 - Verify facts live before asserting them; label assumptions and unknowns explicitly.
 - Never commit secrets, `.env` files, or credentials.

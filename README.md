@@ -31,7 +31,7 @@ cd $HOME\UDO-v3-Bassoon
 
 What this installs **once** on your machine:
 - Installs the runtime into `~/.local/share/udo-v3/` and puts `udo` & `ai-session-export.py` on `~/.local/bin/` (`.cmd` shims on Windows).
-- Installs 4 compact global skills (`project-orientation`, `reasoning-contract`, `adversarial-review`, `udo-migrate`) into `~/.agents/skills/` and `~/.claude/skills/`.
+- Installs 5 compact global skills (`orchestrator`, `project-orientation`, `reasoning-contract`, `adversarial-review`, `udo-migrate`) into `~/.agents/skills/` and `~/.claude/skills/`.
 - Safely backs up and merges Claude Code hooks (`SessionStart`, `Stop`, `PreCompact`, `SessionEnd`) into `~/.claude/settings.json`.
 - Enables 60-second background multi-harness transcript sync (`launchd` on macOS, `systemd --user` timer on Linux, Scheduled Task on Windows).
 
