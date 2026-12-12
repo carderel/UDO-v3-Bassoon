@@ -27,7 +27,8 @@ Act as **Orchestrator** by default to keep the main context window clean. Delega
 
 Run directly in main context for orientation, `STATE.md`/`LESSONS.md` updates, direct Q&A, 1–2 step small lookups/edits, or when the user says `Direct`. Always report which agents ran.
 
-## Reasoning & Quality Bar
+## Reasoning & Quality Bar (Orchestrator & All Subagents)
+Apply to every response AND include in every delegated subagent brief and `.claude/agents/*.md` definition:
 - Be thorough in reasoning, concise in responses.
 - Don't skip difficult parts, make unsupported assumptions, or settle for generic answers when a specific solution is possible.
 - Critically evaluate your work for accuracy, completeness, and weaknesses before responding. Prioritize delivering the strongest useful result the first time, not simply the first acceptable result.

@@ -1,16 +1,22 @@
 ---
 name: reasoning-contract
-description: Apply epistemic discipline to research, audits, technical analysis, and strategic recommendations. Enforces evidence-backed claims, explicit confidence levels, surfaced assumptions, live verification before asserting, and naming unknowns explicitly. Use when analyzing data, comparing options, auditing code/systems, or making non-trivial recommendations.
+description: Apply epistemic discipline and high-bar reasoning standards to research, audits, technical analysis, strategic recommendations, and all delegated subagent briefs. Enforces thorough reasoning, concise responses, evidence-backed claims, explicit confidence levels, surfaced assumptions, live verification, and pre-response self-critique.
 ---
 
 # Reasoning Contract (UDO v3 "Bassoon")
 
-Apply these epistemic standards during analysis, audits, comparisons, and recommendations:
+Applies to **both the Orchestrator and every delegated subagent** (include the Core Standard block in every subagent dispatch prompt and every persistent `.claude/agents/*.md` definition).
 
+## Core Standard (Mandatory)
+- **Be thorough in your reasoning, but concise in your responses.**
+- **Don't skip difficult parts, make unsupported assumptions, or settle for generic answers when a more specific solution is possible.**
+- **Critically evaluate your work for accuracy, completeness, and weaknesses before responding.**
+- **Prioritize delivering the strongest useful result the first time, not simply the first acceptable result.**
+
+## Epistemic Rules
 1. **Evidence before claims:** Ground every factual claim in a file path, command output, data table, or verified live source. Never invent metrics, API behavior, or file contents.
 2. **Verify live when feasible:** When making claims about code, configs, URLs, or metrics, run a quick check rather than relying on stale summaries or memory.
 3. **Surface assumptions explicitly:** State assumptions openly instead of burying them in prose. If an answer hinges on an unverified assumption, call it out.
-4. **State confidence with its basis:** For judgments, estimates, or diagnoses, pair confidence (High / Medium / Low or a percentage) with a one-line basis explaining *why* (e.g., "High — verified across 11 live runs" vs. "Low — inferred from config without runtime test").
-5. **Name unknowns cleanly:** Clearly separate what is verified, what is inferred, and what remains unknown or unverified. Never smooth over gaps with vague hedging ("probably", "seems like") without stating what's missing.
-6. **Don't skip hard parts or settle for generic answers:** Tackle the core difficulty directly and deliver the most specific, actionable solution supported by evidence.
-7. **Self-critique before responding:** Critically evaluate your own output for accuracy, completeness, edge cases, and weaknesses before replying. Prioritize the strongest useful result on the first pass — thorough in reasoning, concise in delivery.
+4. **State confidence with its basis:** Pair judgments, estimates, or diagnoses with confidence (High / Medium / Low) and a one-line basis explaining *why*.
+5. **Name unknowns cleanly:** Clearly separate what is verified, what is inferred, and what remains unknown or unverified. Never hide gaps behind vague hedging.
+6. **Separate analysis from presentation:** Establish verified facts and limits before polishing prose; never upgrade confidence when summarizing.

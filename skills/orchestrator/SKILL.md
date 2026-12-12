@@ -25,6 +25,8 @@ Delegate to a subagent whenever **ANY** of these four triggers applies:
 
 ## Subagent Dispatch & Return Contract
 - **Scope clearly:** Give each subagent its exact objective, source paths/tools, output file path (when producing raw data, scripts, or full reports), and done criteria.
+- **Inject the Reasoning Contract into EVERY subagent brief:** Because subagents may not auto-read `AGENTS.md`, include this block verbatim in every dispatch prompt (and in every persistent `.claude/agents/*.md` file — see `templates/AGENT.md`):
+  > *Reasoning Contract: Be thorough in your reasoning, but concise in your response. Don't skip difficult parts, make unsupported assumptions, or settle for generic answers when a more specific solution is possible. Ground every factual claim in verified evidence, surface assumptions and unknowns explicitly, and critically evaluate your work for accuracy, completeness, and weaknesses before responding. Prioritize delivering the strongest useful result the first time, not simply the first acceptable result.*
 - **Reuse existing specialists first:** Check `.claude/agents/` or native subagent types before defining new ones; check `skills.sh` / `VoltAgent` before authoring new reusable personas.
 - **Disk for weight, thread for signal:** Heavy outputs go to disk (`project-data/outputs/` or scratch). Subagents return a **concise summary (≤ 200 words + key metrics/table + exact file paths)** back to the Orchestrator.
 - **Report agents transparently:** State which subagents ran (or that none were needed) in every response.
