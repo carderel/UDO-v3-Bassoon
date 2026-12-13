@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""UDO v3.0 "Bassoon" CLI — lightweight project init, deterministic health check, and export.
+"""UDO v3.1 "Bassoon" CLI — lightweight project init, deterministic health check, and export.
 
 Usage:
   udo init [DIR]                     Scaffold UDO v3 (project-data/, User-files/, root pointers)
@@ -44,7 +44,7 @@ LEGACY_STATE_WARN_KB = 25.0
 
 
 def read_version() -> Tuple[str, str]:
-    v = (KIT_ROOT / "VERSION").read_text(encoding="utf-8").strip() if (KIT_ROOT / "VERSION").is_file() else "3.0.0"
+    v = (KIT_ROOT / "VERSION").read_text(encoding="utf-8").strip() if (KIT_ROOT / "VERSION").is_file() else "3.1.0"
     c = (KIT_ROOT / "CODENAME").read_text(encoding="utf-8").strip() if (KIT_ROOT / "CODENAME").is_file() else "Bassoon"
     return v, c
 

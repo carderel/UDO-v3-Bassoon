@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# UDO v3.0 "Bassoon" — Idempotent Global Installer (macOS & Linux)
+# UDO v3.1 "Bassoon" — Idempotent Global Installer (macOS & Linux)
 # Installs TCC-safe runtime into ~/.local/share/udo-v3/, symlinks ~/.local/bin/,
 # installs global skills, merges Claude Code hooks safely (with backup),
 # and configures 60-second background multi-harness transcript sync (launchd / systemd).

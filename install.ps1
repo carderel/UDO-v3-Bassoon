@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  UDO v3.0 "Bassoon" — Idempotent Global Installer for Windows (PowerShell).
+  UDO v3.1 "Bassoon" — Idempotent Global Installer for Windows (PowerShell).
 .DESCRIPTION
   Installs runtime into $env:USERPROFILE\.local\share\udo-v3\, creates udo.cmd &
   ai-session-export.cmd shims in $env:USERPROFILE\.local\bin\, installs global

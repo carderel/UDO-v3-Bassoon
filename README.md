@@ -1,4 +1,4 @@
-# UDO v3.0 "Bassoon"
+# UDO v3.1 "Bassoon"
 
 Lean, cross-platform, cross-harness project organization and crash-proof session archiving for **Claude Code, Antigravity/Gemini, Codex CLI, and Cursor**.
 
